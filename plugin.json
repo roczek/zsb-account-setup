@@ -1,0 +1,113 @@
+{
+  "id": "zsb-account-setup",
+  "name": "Routed Account Setup",
+  "version": "1.11.0",
+  "description": "Sign up and verify through the selected Hub proxy or WireGuard route, then import the account on that route.",
+  "minCore": "1.2.8",
+  "main": "index.js",
+  "tab": "Account Setup",
+  "group": "farming",
+  "defaultEnabled": false,
+  "settings": {
+    "route": { "type": "choice", "label": "Farming route", "default": "", "options": [] },
+    "fingerprintDevice": { "type": "choice", "label": "Experimental Windows device preset", "default": "off", "help": "Pairs screen, viewport, scaling, touch and 24-bit color. Overrides the separate CPU, memory, screen and depth controls. Does not change your real GPU or OS.", "options": [
+      { "value": "off", "label": "Off / use individual controls" },
+      { "value": "random", "label": "Random device preset" },
+      { "value": "laptop-hd", "label": "Laptop HD · 1366×768 · 100%" },
+      { "value": "laptop-fhd-125", "label": "Laptop Full HD · 125%" },
+      { "value": "laptop-fhd-150", "label": "Laptop Full HD · 150%" },
+      { "value": "desktop-fhd", "label": "Desktop Full HD · 100%" },
+      { "value": "desktop-qhd", "label": "Desktop QHD · 100%" },
+      { "value": "desktop-4k", "label": "Desktop 4K · 200%" },
+      { "value": "tablet-2560", "label": "Windows tablet 2560×1600 · 200% · touch" },
+      { "value": "tablet-2736", "label": "Windows tablet 2736×1824 · 200% · touch" }
+    ] },
+    "fingerprintRegion": { "type": "choice", "label": "Experimental regional preset", "default": "off", "help": "Pairs navigator language, Accept-Language, Intl locale and timezone. Overrides the individual language control. No IP geolocation: choose the region matching your route manually.", "options": [
+      { "value": "off", "label": "Off / use individual language" },
+      { "value": "random", "label": "Random region (not route-aware)" },
+      { "value": "pl-PL", "label": "Polish · Warsaw" },
+      { "value": "de-DE", "label": "German · Berlin" },
+      { "value": "fr-FR", "label": "French · Paris" },
+      { "value": "es-ES", "label": "Spanish · Madrid" },
+      { "value": "en-GB", "label": "English (UK) · London" },
+      { "value": "en-US", "label": "English (US) · New York" }
+    ] },
+    "fingerprintTheme": { "type": "choice", "label": "Experimental color scheme", "default": "off", "options": [
+      { "value": "off", "label": "System default" }, { "value": "random", "label": "Random" },
+      { "value": "light", "label": "Light" }, { "value": "dark", "label": "Dark" }
+    ] },
+    "fingerprintMotion": { "type": "choice", "label": "Experimental motion preference", "default": "off", "options": [
+      { "value": "off", "label": "System default" }, { "value": "random", "label": "Random" },
+      { "value": "no-preference", "label": "Normal motion" }, { "value": "reduce", "label": "Reduced motion" }
+    ] },
+    "fingerprintContrast": { "type": "choice", "label": "Experimental contrast preference", "default": "off", "options": [
+      { "value": "off", "label": "System default" }, { "value": "random", "label": "Random" },
+      { "value": "no-preference", "label": "Normal contrast" }, { "value": "more", "label": "More contrast" }
+    ] },
+    "fingerprintCanvas": { "type": "choice", "label": "Experimental Canvas readback", "default": "off", "help": "Small deterministic pixel change in 2D readback and HTML canvas exports. Does not alter the visible canvas. Workers are not covered.", "options": [
+      { "value": "off", "label": "Off" }, { "value": "random", "label": "Random variant per window" },
+      { "value": "1", "label": "Variant 1" }, { "value": "2", "label": "Variant 2" },
+      { "value": "3", "label": "Variant 3" }, { "value": "4", "label": "Variant 4" }
+    ] },
+    "fingerprintWebgl": { "type": "choice", "label": "Experimental WebGL renderer privacy", "default": "off", "help": "Hides WEBGL_debug_renderer_info from WebGL 1/2. Retains the actual GPU, drawing and capability limits; this does not randomize GPU identity.", "options": [
+      { "value": "off", "label": "Off" }, { "value": "hide-debug", "label": "Hide debug renderer extension" }
+    ] },
+    "fingerprintAudio": { "type": "choice", "label": "Experimental AudioBuffer samples", "default": "off", "help": "Tiny deterministic sample changes once per channel read. May affect audio; does not cover every AudioContext or worker fingerprint.", "options": [
+      { "value": "off", "label": "Off" }, { "value": "random", "label": "Random variant per window" },
+      { "value": "1", "label": "Variant 1" }, { "value": "2", "label": "Variant 2" },
+      { "value": "3", "label": "Variant 3" }, { "value": "4", "label": "Variant 4" }
+    ] },
+    "fingerprintDepth": { "type": "choice", "label": "Experimental color depth (custom mode)", "default": "off", "help": "Device presets always use 24-bit. Custom values change reported screen.colorDepth/pixelDepth, not actual HDR or rendering capability.", "options": [
+      { "value": "off", "label": "Browser default" }, { "value": "random", "label": "Random" },
+      { "value": "24", "label": "24-bit standard color" }, { "value": "30", "label": "30-bit reported color (experimental)" }
+    ] },
+    "fingerprintCpu": { "type": "choice", "label": "Experimental CPU value for signup window", "default": "off", "help": "Signup window only; does not prevent account linking or guarantee ban avoidance.", "options": [
+      { "value": "off", "label": "Off (recommended)" },
+      { "value": "random", "label": "Random experimental CPU" },
+      { "value": "2", "label": "2 logical cores" },
+      { "value": "4", "label": "4 logical cores" },
+      { "value": "6", "label": "6 logical cores" },
+      { "value": "8", "label": "8 logical cores" },
+      { "value": "12", "label": "12 logical cores" },
+      { "value": "16", "label": "16 logical cores" },
+      { "value": "24", "label": "24 logical cores" },
+      { "value": "32", "label": "32 logical cores" }
+    ] },
+    "fingerprintExtras": { "type": "boolean", "label": "Experimental random memory, language and screen", "default": false, "help": "Signup window only. Settings may be inconsistent or repeat; this does not guarantee ban avoidance." },
+    "fingerprintMemory": { "type": "choice", "label": "Experimental reported memory", "default": "legacy", "help": "Random draws once per signup window. Off keeps the browser value; legacy follows the extras checkbox.", "options": [
+      { "value": "legacy", "label": "Use legacy toggle" },
+      { "value": "off", "label": "Off" },
+      { "value": "random", "label": "Random memory" },
+      { "value": "1", "label": "1 GB" },
+      { "value": "2", "label": "2 GB" },
+      { "value": "4", "label": "4 GB" },
+      { "value": "8", "label": "8 GB" }
+    ] },
+    "fingerprintLanguage": { "type": "choice", "label": "Experimental reported language", "default": "legacy", "help": "Changes navigator language/languages only, not HTTP headers, timezone or Intl locale.", "options": [
+      { "value": "legacy", "label": "Use legacy toggle" },
+      { "value": "off", "label": "Off" },
+      { "value": "random", "label": "Random language" },
+      { "value": "en-US", "label": "English (US)" },
+      { "value": "en-GB", "label": "English (UK)" },
+      { "value": "pl-PL", "label": "Polish" },
+      { "value": "de-DE", "label": "German" },
+      { "value": "fr-FR", "label": "French" },
+      { "value": "es-ES", "label": "Spanish" }
+    ] },
+    "fingerprintScreen": { "type": "choice", "label": "Experimental reported screen", "default": "legacy", "help": "Changes screen dimensions and available area, not the actual window size or device pixel ratio.", "options": [
+      { "value": "legacy", "label": "Use legacy toggle" },
+      { "value": "off", "label": "Off" },
+      { "value": "random", "label": "Random screen" },
+      { "value": "1280x720", "label": "1280 × 720" },
+      { "value": "1366x768", "label": "1366 × 768" },
+      { "value": "1536x864", "label": "1536 × 864" },
+      { "value": "1600x900", "label": "1600 × 900" },
+      { "value": "1920x1080", "label": "1920 × 1080" },
+      { "value": "2560x1440", "label": "2560 × 1440" },
+      { "value": "3840x2160", "label": "3840 × 2160" }
+    ] },
+    "usernameNumber": { "type": "number", "label": "Next nickname number", "default": 34, "min": 0, "max": 999999, "help": "Appended only when enabled in Set local nickname. Exact-nickname mode leaves this counter unchanged." },
+    "emailNumber": { "type": "number", "label": "Next +number email alias", "default": 10, "min": 0, "max": 999999, "help": "Inserted before @ in the address from Set local email. Previously imported aliases in local history are skipped." },
+    "autoGrind": { "type": "boolean", "label": "Enable Auto Grind after adding the account", "default": false, "help": "Uses the current Auto Grind plan settings, including its case and in-game spending limits." }
+  }
+}
