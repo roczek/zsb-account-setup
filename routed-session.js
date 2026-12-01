@@ -6,6 +6,7 @@ const { SetupError } = require('./hub');
 const { buildProfile } = require('./fingerprint-profile');
 const { applyRuntimeProfile, observation, mismatches } = require('./fingerprint-runtime');
 const { normalizeEmail } = require('./email-history');
+const { waitFor, WaitError, safely } = require('./async-guard');
 
 const SITE = 'https://case-clicker.com';
 const SIGNUP = '/auth/signup';
@@ -66,13 +67,17 @@ function loadDocument(win, url, origin, signal) {
     const stop = () => finish(new SetupError('The signup window was closed.'));
     const timer = setTimeout(() => {
       finish(new SetupError('The routed page took too long to respond.'));
-      contents.stop();
+      safely(() => contents.stop());
     }, NAVIGATION_MS);
     if (signal.aborted) { stop(); return; }
     contents.on('dom-ready', ready);
     contents.on('did-fail-load', failed);
     signal.addEventListener('abort', stop, { once: true });
-    win.loadURL(url).then(ready, error => finish(navigationError(error.errno ?? error.code, error.message)));
+    try {
+      Promise.resolve(win.loadURL(url)).then(ready, error => finish(navigationError(error?.errno ?? error?.code, error?.message)));
+    } catch (error) {
+      finish(navigationError(error?.errno ?? error?.code, error?.message));
+    }
   });
 }
 
@@ -106,6 +111,11 @@ async function openRoutedSession(options) {
   let runtime;
   let status = { phase: 'loading', message: 'Opening signup through the selected farming route…' };
   const abort = new AbortController();
+  const run = (operation, extra = {}) => waitFor(operation, {
+    signal: abort.signal, timeout: NAVIGATION_MS, message: 'The routed operation timed out. Restore the route and retry.', ...extra,
+  });
+  const cancelFromParent = () => close();
+  const preventDownload = event => event.preventDefault();
 
   function routeAvailable() {
     if (routeId === 'direct' || !engine.hasRoute(routeId) || engine.routeDown(routeId)) {
@@ -117,9 +127,14 @@ async function openRoutedSession(options) {
     if (closed) return;
     closed = true;
     abort.abort();
-    runtime?.dispose();
-    if (win && !win.isDestroyed()) win.destroy();
-    if (!keepSession) void ses.clearStorageData().catch(() => {});
+    options.signal?.removeEventListener('abort', cancelFromParent);
+    safely(() => runtime?.dispose());
+    safely(() => { if (win && !win.isDestroyed()) win.destroy(); });
+    safely(() => ses.removeListener('will-download', preventDownload));
+    if (!keepSession) {
+      safely(() => ses.closeAllConnections());
+      safely(() => ses.clearStorageData());
+    }
   }
 
   function checkRoute(rule) {
@@ -129,7 +144,7 @@ async function openRoutedSession(options) {
         if (closed) throw new SetupError('The signup window is closed.');
         runtime?.check();
         routeAvailable();
-        if (proxyRule(await routeSession.resolveProxy(origin)) !== rule) {
+        if (proxyRule(await run(() => routeSession.resolveProxy(origin))) !== rule) {
           throw new SetupError('The selected route changed. Start a new setup session.');
         }
         if (closed) throw new SetupError('The signup window is closed.');
@@ -141,12 +156,14 @@ async function openRoutedSession(options) {
 
   function setStatus(phase, message) {
     status = { phase, message };
-    onStatus();
+    safely(onStatus);
   }
 
+  options.signal?.addEventListener('abort', cancelFromParent, { once: true });
+  if (options.signal?.aborted) cancelFromParent();
   try {
     routeAvailable();
-    const rule = proxyRule(await routeSession.resolveProxy(origin));
+    const rule = proxyRule(await run(() => routeSession.resolveProxy(origin)));
     const proxy = { mode: 'fixed_servers', proxyRules: rule, proxyBypassRules: '<local>' };
     // Register this fresh partition with Hub's proxy-auth handler. Routes may
     // share a gateway and port while using different credentials; without this
@@ -155,20 +172,21 @@ async function openRoutedSession(options) {
     if (!transport || typeof transport.applyRoute !== 'function') {
       throw new SetupError('Hub proxy authentication is unavailable for this version.');
     }
-    await transport.applyRoute(partition, routeId);
+    await run(() => transport.applyRoute(partition, routeId));
     await checkRoute(rule);
     async function prepare() {
       await checkRoute(rule);
-      await ses.closeAllConnections();
-      await ses.setProxy(proxy);
+      await run(() => ses.closeAllConnections());
+      await run(() => ses.setProxy(proxy));
       await checkRoute(rule);
-      if (proxyRule(await ses.resolveProxy(origin)) !== rule) {
+      if (proxyRule(await run(() => ses.resolveProxy(origin))) !== rule) {
         throw new SetupError('The signup window could not lock to the selected route.');
       }
     }
     const acceptLanguages = profile?.locale ? profile.locale + ',' + profile.locale.split('-')[0] : undefined;
     ses.setUserAgent(routeSession.getUserAgent(), acceptLanguages);
     await prepare();
+    if (closed) throw new SetupError('The signup window is closed.');
 
     const profileArg = profile ? Buffer.from(JSON.stringify(profile)).toString('base64url') : null;
     win = new BrowserWindow({
@@ -184,7 +202,7 @@ async function openRoutedSession(options) {
     });
     ses.setPermissionRequestHandler((_, __, respond) => respond(false));
     ses.setPermissionCheckHandler(() => false);
-    ses.on('will-download', event => event.preventDefault());
+    ses.on('will-download', preventDownload);
     const contents = win.webContents;
     contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -197,21 +215,26 @@ async function openRoutedSession(options) {
     win.once('closed', () => {
       if (closed) return;
       close();
-      onClose();
+      safely(() => onClose?.());
+    });
+    contents.on('render-process-gone', () => {
+      if (closed) return;
+      close();
+      safely(() => onClose?.());
     });
     try {
       runtime = await applyRuntimeProfile(win, profile, () => {
         if (!closed) {
           close();
-          onClose();
+          safely(() => onClose?.());
         }
-      });
+      }, { signal: abort.signal });
     } catch {
       throw new SetupError('Experimental browser emulation is unavailable. Close DevTools and start a new setup, or disable the selected profile.');
     }
 
     async function showMessage(title, text) {
-      if (!closed) await win.loadURL(messageURL(title, text)).catch(() => {});
+      if (!closed) await run(() => win.loadURL(messageURL(title, text))).catch(() => {});
     }
 
     async function signup(retry = false) {
@@ -231,7 +254,7 @@ async function openRoutedSession(options) {
         }
         if (cpu || profile) {
           runtime?.check();
-          const observed = await contents.executeJavaScript(observation);
+          const observed = await run(() => contents.executeJavaScript(observation));
           const codes = ['OK', 'PROFILE_INVALID', 'PROFILE_DECODE_FAILED', 'BRIDGE_UNAVAILABLE', 'APPLY_FAILED', 'BRIDGE_EXECUTION_FAILED'];
           const code = codes.includes(observed?.code) ? observed.code : 'PRELOAD_STATUS_MISSING';
           const differences = mismatches(observed, cpu, profile);
@@ -243,7 +266,7 @@ async function openRoutedSession(options) {
         if (!closed) setStatus('ready', 'Complete signup in the routed window. Copy the verification link when your email arrives.');
       } catch (error) {
         if (closed) return;
-        const reason = error instanceof SetupError ? error.message : 'The routed page could not open.';
+        const reason = error instanceof SetupError || error instanceof WaitError ? error.message : 'The routed page could not open.';
         setStatus('error', reason + ' Choose Retry signup to reconnect.');
         await showMessage('Signup could not open', reason + ' Use Retry signup in Hub’s Account Setup tab.');
       } finally {
@@ -254,27 +277,36 @@ async function openRoutedSession(options) {
     void signup();
 
     async function read(path, token, deadline) {
-      const res = await ses.fetch(origin + path, {
+      const signal = AbortSignal.any([abort.signal, deadline, AbortSignal.timeout(8000)]);
+      const res = await run(() => ses.fetch(origin + path, {
         headers: { Authorization: 'Bearer ' + token },
         credentials: 'omit', redirect: 'error',
-        signal: AbortSignal.any([abort.signal, deadline, AbortSignal.timeout(8000)]),
-      });
+        signal,
+      }), { signal });
       if (!res.ok) {
         void res.body?.cancel().catch(() => {});
         return null;
       }
-      return res.json().catch(() => null);
+      return run(() => res.json(), { signal }).catch(error => {
+        if (signal.aborted || error instanceof WaitError) throw error;
+        return null;
+      });
     }
 
     async function identity() {
+      if (closed || loading) throw new SetupError('Wait for the routed signup window to finish loading.');
       const deadline = AbortSignal.timeout(25000);
+      const signal = AbortSignal.any([abort.signal, deadline]);
       await checkRoute(rule);
       try { siteUrl(contents.getURL(), origin); } catch { throw new SetupError('Open Case Clicker in the signup window first.'); }
-      const cookies = await ses.cookies.get({ url: origin });
+      const cookies = await run(() => ses.cookies.get({ url: origin }), { signal });
       const tokens = cookies.filter(cookie => /token|jwt|session|auth/i.test(cookie.name)).map(cookie => cookie.value);
-      const browserToken = await contents.executeJavaScript(
+      const browserToken = await run(() => contents.executeJavaScript(
         JSON.stringify(origin) + " === location.origin ? localStorage.getItem('token') || sessionStorage.getItem('token') || '' : ''",
-      ).catch(() => '');
+      ), { signal }).catch(error => {
+        if (signal.aborted || error instanceof WaitError) throw error;
+        return '';
+      });
       const candidates = [...new Set([browserToken, ...tokens])].filter(token =>
         typeof token === 'string' && token.length >= 45 && token.length <= 8192 && /^[\x21-\x7e]+$/.test(token),
       ).slice(0, 8);
@@ -331,7 +363,7 @@ async function openRoutedSession(options) {
           }
           return 'filled';
         })()`;
-        const result = await contents.executeJavaScript(script);
+        const result = await run(() => contents.executeJavaScript(script));
         if (result === 'wrong-page') throw new SetupError('The page changed. Open signup before filling fields.');
         if (result !== 'filled') throw new SetupError('Editable signup fields not found. No fields were filled.');
       },
@@ -346,7 +378,7 @@ async function openRoutedSession(options) {
           setStatus('ready', 'Verification page opened. Finish signing in, then select Add to Hub.');
         } catch (error) {
           if (!closed) {
-            setStatus('error', error.message + ' Try the copied link again.');
+            setStatus('error', (error instanceof SetupError || error instanceof WaitError ? error.message : 'The verification page could not open.') + ' Try the copied link again.');
             await showMessage('Verification page could not open', 'Return to Account Setup in Hub and try the copied link again.');
           }
           throw error;
@@ -361,4 +393,4 @@ async function openRoutedSession(options) {
   }
 }
 
-module.exports = { openRoutedSession, proxyRule, siteUrl, verificationUrl };
+module.exports = { openRoutedSession, proxyRule, siteUrl, verificationUrl, loadDocument };

@@ -2,6 +2,7 @@
 
 const path = require('node:path');
 const { SetupError } = require('./hub');
+const { openLocalWindow } = require('./local-window');
 
 function normalizeNickname(value) {
   if (!value || typeof value.base !== 'string' || typeof value.numbered !== 'boolean') {
@@ -25,30 +26,6 @@ function nicknameValue(value, number) {
 }
 
 function openNicknameWindow(electron, { value, nextNumber, onSave, onClose, onError }) {
-  const { BrowserWindow, ipcMain } = electron;
-  const win = new BrowserWindow({
-    width: 520, height: 360, title: 'Local signup nickname', autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, 'nickname-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
-  });
-  const receive = (event, input) => {
-    if (event.sender !== win.webContents || (event.senderFrame && event.senderFrame !== win.webContents.mainFrame)) return;
-    try {
-      onSave(normalizeNickname(input));
-      win.close();
-    } catch (error) {
-      win.webContents.send('zsb-local-nickname-result', error instanceof SetupError ? error.message : 'Could not select this nickname. Try again.');
-    }
-  };
-  ipcMain.on('zsb-local-nickname-entry', receive);
-  win.once('closed', () => {
-    ipcMain.removeListener('zsb-local-nickname-entry', receive);
-    onClose();
-  });
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', event => event.preventDefault());
-  win.webContents.once('did-finish-load', () => {
-    if (!win.isDestroyed()) win.webContents.send('zsb-local-nickname-state', { value, nextNumber });
-  });
   const html = `<!doctype html><html><head><meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'">
     <title>Local signup nickname</title></head>
@@ -59,11 +36,11 @@ function openNicknameWindow(electron, { value, nextNumber, onSave, onClose, onEr
     <p id="preview"></p><button type="submit">Use this nickname</button></form>
     <p id="status" role="status"></p><p>Uncheck the box to use exactly the entered nickname.
     This selection stays in memory until the plugin stops. The signup site validates name availability.</p></body></html>`;
-  void win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {
-    if (!win.isDestroyed()) win.close();
-    onError();
+  return openLocalWindow(electron, {
+    title: 'Local signup nickname', width: 520, height: 360, channel: 'zsb-local-nickname',
+    preload: path.join(__dirname, 'nickname-preload.js'), html, state: { value, nextNumber },
+    onSubmit: input => onSave(normalizeNickname(input)), onClose, onError,
   });
-  return win;
 }
 
 module.exports = { openNicknameWindow, normalizeNickname, nicknameValue };

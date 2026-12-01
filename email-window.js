@@ -2,33 +2,9 @@
 
 const path = require('node:path');
 const { normalizeEmail } = require('./email-history');
-const { SetupError } = require('./hub');
+const { openLocalWindow } = require('./local-window');
 
 function openEmailWindow(electron, { base, used, onSave, onClose, onError }) {
-  const { BrowserWindow, ipcMain } = electron;
-  const win = new BrowserWindow({
-    width: 560, height: 520, title: 'Local signup email', autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, 'email-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
-  });
-  const receive = (event, value) => {
-    if (event.sender !== win.webContents || (event.senderFrame && event.senderFrame !== win.webContents.mainFrame)) return;
-    try {
-      onSave(normalizeEmail(value, true));
-      win.close();
-    } catch (error) {
-      win.webContents.send('zsb-local-email-result', error instanceof SetupError ? error.message : 'Could not select this email. Try again.');
-    }
-  };
-  ipcMain.on('zsb-local-email-entry', receive);
-  win.once('closed', () => {
-    ipcMain.removeListener('zsb-local-email-entry', receive);
-    onClose();
-  });
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', event => event.preventDefault());
-  win.webContents.once('did-finish-load', () => {
-    if (!win.isDestroyed()) win.webContents.send('zsb-local-email-state', { base, used });
-  });
   // Addresses are sent as IPC data, never interpolated into HTML or JavaScript.
   const html = `<!doctype html><html><head><meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'">
@@ -41,11 +17,11 @@ function openEmailWindow(electron, { base, used, onSave, onClose, onError }) {
     <p id="status" role="status"></p><p id="count"></p>
     <textarea id="history" readonly aria-label="Previously imported email aliases" style="width:95%;height:160px"></textarea>
     <p>History is stored locally after account import. The password is never stored here.</p></body></html>`;
-  void win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {
-    if (!win.isDestroyed()) win.close();
-    onError();
+  return openLocalWindow(electron, {
+    title: 'Local signup email', width: 560, height: 520, channel: 'zsb-local-email',
+    preload: path.join(__dirname, 'email-preload.js'), html, state: { base, used },
+    onSubmit: value => onSave(normalizeEmail(value, true)), onClose, onError,
   });
-  return win;
 }
 
 module.exports = { openEmailWindow };

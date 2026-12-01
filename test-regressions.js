@@ -10,11 +10,12 @@ const { openRoutedSession, verificationUrl } = require('./routed-session');
 const { hostIssues } = require('./compatibility');
 const { normalizeEmail, aliasEmail, createEmailHistory } = require('./email-history');
 const { nicknameValue, normalizeNickname } = require('./nickname-window');
+require('./test-stability');
 
 function deferred() {
-  let resolve;
-  const promise = new Promise(done => { resolve = done; });
-  return { promise, resolve };
+  let resolve, reject;
+  const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
 }
 
 function pluginFixture({ failedSettings = [], rejectedSettings = [], failAccountSave = false, coreVersion = '1.2.34', compatible = true,
@@ -23,6 +24,8 @@ function pluginFixture({ failedSettings = [], rejectedSettings = [], failAccount
   let handlers, timerId = 0, passwordWindow, emailWindow, nicknameWindow, identityCalls = 0, openOptions;
   let storedData = structuredClone(cachedData);
   const dataWrites = [];
+  let open, openBridge, enroll = hub.enrollAutoGrind, failDataRead = false, failBrowserClose = false;
+  let bridgeCloses = 0;
   let fill = async () => {}, check = async () => {};
   const ipcMain = new EventEmitter();
   class PasswordWindow extends EventEmitter {
@@ -40,6 +43,7 @@ function pluginFixture({ failedSettings = [], rejectedSettings = [], failAccount
     loadURL() { return Promise.resolve(); }
     isDestroyed() { return this.destroyed === true; }
     close() { this.destroyed = true; this.emit('closed'); }
+    destroy() { this.close(); }
   }
   const browser = {
     partition: 'test-partition', status: () => ({ phase: 'ready' }),
@@ -48,8 +52,10 @@ function pluginFixture({ failedSettings = [], rejectedSettings = [], failAccount
       identityCalls++;
       return { userId: 'test-user', name: 'test', token: 'synthetic-token', ...(identityEmail ? { email: identityEmail } : {}) };
     },
-    close: keep => closed.push(keep),
+    close: keep => { closed.push(keep); if (failBrowserClose) throw Error('synthetic close failure'); },
   };
+  open = async () => browser;
+  openBridge = async () => ({ close() { bridgeCloses++; }, code: 'test' });
   const host = {
     runAction() {}, plugins: new Map(), site: { t: { applyRoute() {} } },
     engine: {
@@ -65,7 +71,7 @@ function pluginFixture({ failedSettings = [], rejectedSettings = [], failAccount
   const ctx = {
     coreVersion,
     data: {
-      get: () => structuredClone(storedData),
+      get: () => { if (failDataRead) throw Error('synthetic read failure'); return structuredClone(storedData); },
       set: value => {
         if (failHistorySave) throw Error('synthetic cache write failure');
         storedData = structuredClone(value);
@@ -90,16 +96,18 @@ function pluginFixture({ failedSettings = [], rejectedSettings = [], failAccount
     if (name === './fingerprint-profile') return require(name);
     if (name === './email-history' || name === './email-window') return require(name);
     if (name === './nickname-window') return require(name);
+    if (name === './password-window' || name === './async-guard') return require(name);
     if (name === 'node:path') return require(name);
     if (name === './compatibility') return {
       guard: () => ({ ok: compatible, summary: 'Compatibility OK', button: { type: 'text', text: 'test diagnostic' }, block() { this.ok = false; } }),
       hostIssues,
     };
     if (name === './hub') return {
-      ...hub, bindHost: (_type, _owner, callbacks) => { handlers = callbacks; return () => {}; },
+      ...hub, enrollAutoGrind: (...args) => enroll(...args),
+      bindHost: (_type, _owner, callbacks) => { handlers = callbacks; return () => {}; },
     };
-    if (name === './routed-session') return { verificationUrl, openRoutedSession: async options => { openOptions = options; return browser; } };
-    if (name === './bridge') return { openBridge: async () => ({ close() {}, code: 'test' }) };
+    if (name === './routed-session') return { verificationUrl, openRoutedSession: async options => { openOptions = options; return open(options); } };
+    if (name === './bridge') return { openBridge: (...args) => openBridge(...args) };
     if (name === 'electron') return {
       app: { getAppPath: () => '/fake' }, ipcMain, BrowserWindow: PasswordWindow,
       clipboard: { readText: () => 'https://case-clicker.com/api/auth/verify-email?token=synthetic' },
@@ -109,7 +117,7 @@ function pluginFixture({ failedSettings = [], rejectedSettings = [], failAccount
     throw Error('Unexpected module: ' + name);
   };
   vm.runInNewContext(fs.readFileSync(require.resolve('./index'), 'utf8'), {
-    module: mod, require: fakeRequire, __dirname,
+    module: mod, require: fakeRequire, __dirname, AbortController,
     setTimeout: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
     clearTimeout: id => timers.delete(id),
   });
@@ -118,6 +126,12 @@ function pluginFixture({ failedSettings = [], rejectedSettings = [], failAccount
     actions, host, closed, writes, settings, timers, dataWrites,
     data: () => structuredClone(storedData),
     failHistory: value => { failHistorySave = value; },
+    failRead: value => { failDataRead = value; },
+    failClose: () => { failBrowserClose = true; },
+    setOpen: fn => { open = fn; },
+    setBridge: fn => { openBridge = fn; },
+    setEnroll: fn => { enroll = fn; },
+    browser, bridgeCloses: () => bridgeCloses,
     pair: () => handlers.pair(host),
     stop: () => mod.exports.stop(),
     identityCalls: () => identityCalls,
@@ -382,7 +396,7 @@ async function routedFixture(fingerprintSettings = {}) {
   });
   // Signup uses only immediately resolved promises in this fixture.
   await ready.promise;
-  for (let n = 0; n < 30 && browser.status().phase === 'loading'; n++) await Promise.resolve();
+  await new Promise(setImmediate);
   assert.equal(browser.status().phase, 'ready');
   return {
     browser, fields, page, win, ses, fieldQueries: () => fieldQueries, userAgentArgs,
@@ -416,7 +430,7 @@ test('routed window applies independent profiles, keeps sandboxing and retains c
   assert.equal(f.page.screen.availHeight, 1400);
   const cpu = f.page.navigator.hardwareConcurrency;
   f.browser.retry();
-  for (let n = 0; n < 60 && f.browser.status().phase === 'loading'; n++) await Promise.resolve();
+  await new Promise(setImmediate);
   assert.equal(f.browser.status().phase, 'ready');
   assert.equal(f.page.navigator.hardwareConcurrency, cpu);
   assert.equal(f.page.screen.availHeight, 1400);
@@ -708,4 +722,127 @@ test('exact nickname counter-save failure mentions only the email counter and pr
   assert.match(result.message, /Counter save failed.*email number to 11/);
   assert.doesNotMatch(result.message, /username number/);
   assert.deepEqual(f.closed, [true]);
+});
+
+test('cancelling during startup aborts its signal and disposes a late browser without leaving timers', async t => {
+  const f = pluginFixture(), gate = deferred();
+  t.after(f.stop);
+  f.setOpen(() => gate.promise);
+  const opening = f.pair();
+  assert.equal(f.openOptions().signal.aborted, false);
+  f.actions.cancel();
+  assert.equal(f.openOptions().signal.aborted, true);
+  gate.resolve(f.browser);
+  assert.equal((await opening).ok, false);
+  assert.deepEqual(f.closed, [false]);
+  assert.equal(f.timers.size, 0);
+});
+
+test('startup deadline exists before browser creation and late bridge completion is closed', async t => {
+  const f = pluginFixture(), gate = deferred();
+  t.after(f.stop);
+  let closed = 0;
+  f.setBridge(() => gate.promise);
+  const opening = f.pair();
+  await new Promise(setImmediate);
+  const timeout = [...f.timers.values()].find(timer => timer.ms === 60000);
+  assert.ok(timeout);
+  timeout.fn();
+  gate.resolve({ close() { closed++; } });
+  assert.equal((await opening).ok, false);
+  assert.equal(closed, 1);
+  assert.equal(f.openOptions().signal.aborted, true);
+});
+
+test('browser close and UI notification errors cannot undo successful import or skip counters/history', async t => {
+  const f = pluginFixture();
+  t.after(f.stop);
+  f.password();
+  await f.pair();
+  await f.actions['fill-signup']();
+  f.failClose();
+  f.host.engine.emit = () => { throw Error('synthetic listener failure'); };
+  const result = await f.actions['add-account']();
+  assert.equal(result.ok, true);
+  assert.deepEqual(f.closed, [true]);
+  assert.equal(f.bridgeCloses(), 1);
+  assert.equal(f.host.store.accounts.length, 1);
+  assert.equal(f.settings.get('emailNumber'), 11);
+  assert.deepEqual(f.data().emailHistory.used, ['synthetic+10@example.invalid']);
+});
+
+test('new setup waits until the previous Auto Grind handoff has settled', async t => {
+  const f = pluginFixture(), gate = deferred();
+  t.after(f.stop);
+  f.settings.set('autoGrind', true);
+  f.setEnroll(() => gate.promise);
+  assert.equal((await f.pair()).ok, true);
+  const importing = f.actions['add-account']();
+  await new Promise(setImmediate);
+  assert.equal(f.host.store.accounts.length, 1);
+  assert.equal((await f.pair()).ok, false);
+  gate.resolve(' Synthetic handoff complete.');
+  assert.equal((await importing).ok, true);
+  assert.equal((await f.pair()).ok, true);
+});
+
+test('a late cancelled import cannot unlock a newer Auto Grind handoff', async t => {
+  const f = pluginFixture(), identity = deferred(), enrollment = deferred();
+  t.after(f.stop);
+  const originalIdentity = f.browser.identity;
+  f.browser.identity = () => identity.promise;
+  await f.pair();
+  const oldImport = f.actions['add-account']();
+  f.actions.cancel();
+  f.browser.identity = originalIdentity;
+  f.settings.set('autoGrind', true);
+  f.setEnroll(() => enrollment.promise);
+  await f.pair();
+  const newImport = f.actions['add-account']();
+  await new Promise(setImmediate);
+  identity.resolve({ userId: 'stale', name: 'synthetic', token: 'synthetic' });
+  assert.equal((await oldImport).ok, false);
+  assert.equal((await f.pair()).ok, false);
+  enrollment.resolve(' Synthetic handoff complete.');
+  assert.equal((await newImport).ok, true);
+  assert.equal((await f.pair()).ok, true);
+});
+
+test('a late startup rejection does not replace the message of a newer session', async t => {
+  const f = pluginFixture(), opening = deferred();
+  t.after(f.stop);
+  f.setOpen(() => opening.promise);
+  const oldPair = f.pair();
+  f.actions.cancel();
+  f.setOpen(async () => f.browser);
+  assert.equal((await f.pair()).ok, true);
+  opening.reject(new hub.SetupError('Stale startup failure'));
+  const result = await oldPair;
+  assert.equal(result.ok, false);
+  assert.equal(result.message, 'This setup session ended.');
+  assert.equal(f.openOptions().signal.aborted, false);
+});
+
+test('first history read failure after manual import retains the email for later retry', async t => {
+  const f = pluginFixture({ identityEmail: 'manual+7@example.invalid' });
+  t.after(f.stop);
+  await f.pair();
+  f.failRead(true);
+  const result = await f.actions['add-account']();
+  assert.equal(result.ok, true);
+  assert.match(result.message, /history save failed/);
+  f.failRead(false);
+  assert.equal(f.actions['set-email']().ok, true);
+  assert.deepEqual(f.data().emailHistory.used, ['manual+7@example.invalid']);
+});
+
+test('graceful stop retries dirty history after a transient write failure', async () => {
+  const f = pluginFixture({ failHistorySave: true });
+  f.password();
+  await f.pair();
+  await f.actions['fill-signup']();
+  await f.actions['add-account']();
+  f.failHistory(false);
+  f.stop();
+  assert.deepEqual(f.data().emailHistory.used, ['synthetic+10@example.invalid']);
 });

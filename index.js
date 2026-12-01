@@ -9,11 +9,14 @@ const { settingKeys } = require('./fingerprint-profile');
 const { createEmailHistory } = require('./email-history');
 const { openEmailWindow } = require('./email-window');
 const { openNicknameWindow, nicknameValue } = require('./nickname-window');
+const { openPasswordWindow } = require('./password-window');
+const { safely, WaitError } = require('./async-guard');
 
 const SESSION_MS = 20 * 60_000;
 let cleanup;
 
 function start(ctx) {
+  if (cleanup) { safely(cleanup); cleanup = null; }
   const electron = require('electron');
   const compatibility = guard(ctx, electron, 'zsb-account-setup');
   if (!compatibility.ok) return;
@@ -32,6 +35,7 @@ function start(ctx) {
   }
   let routes = new Map();
   let current;
+  let finalizing = false;
   let stopped = false;
   let message = '';
   let signupPassword = null;
@@ -41,8 +45,17 @@ function start(ctx) {
   let signupNickname = { base: 'roczek', numbered: true };
   let nicknameWindow = null;
   let emailHistory;
+  const pendingEmails = new Set();
   const history = () => emailHistory ||= createEmailHistory(ctx.data);
   const selected = () => ctx.settings.get('route');
+  function flushHistory() {
+    const saved = history();
+    saved.flush();
+    for (const address of pendingEmails) {
+      saved.remember(address);
+      pendingEmails.delete(address);
+    }
+  }
 
   function enterNickname() {
     if (nicknameWindow && !nicknameWindow.isDestroyed()) {
@@ -53,12 +66,12 @@ function start(ctx) {
       nicknameWindow = openNicknameWindow(electron, {
         value: signupNickname, nextNumber: Number(ctx.settings.get('usernameNumber')),
         onSave(value) {
-          if (stopped || current?.busy) throw new SetupError('Wait for the current operation to finish.');
+          if (stopped || current?.busy || finalizing) throw new SetupError('Wait for the current operation to finish.');
           nicknameValue(value, Number(ctx.settings.get('usernameNumber')));
           signupNickname = value;
           message = 'Nickname selected for this plugin session. Use Fill signup fields to apply it.';
         },
-        onClose: () => { nicknameWindow = null; },
+        onClose: win => { if (nicknameWindow === win) nicknameWindow = null; },
         onError: () => { message = 'Could not open local nickname entry. Try again.'; },
       });
       return reply(true, 'Enter the nickname in the local window.');
@@ -73,15 +86,15 @@ function start(ctx) {
       return reply(true, 'Email entry is already open.');
     }
     try {
-      history().flush();
+      flushHistory();
       emailWindow = openEmailWindow(electron, {
         base: signupEmail || '', used: history().list(),
         onSave(value) {
-          if (stopped || current?.busy) throw new SetupError('Wait for the current operation to finish.');
+          if (stopped || current?.busy || finalizing) throw new SetupError('Wait for the current operation to finish.');
           signupEmail = value;
           message = 'Base email selected. Its +number alias will be filled locally.';
         },
-        onClose: () => { emailWindow = null; },
+        onClose: win => { if (emailWindow === win) emailWindow = null; },
         onError: () => { message = 'Could not open local email entry. Try again.'; },
       });
       return reply(true, 'Enter the base email in the local window.');
@@ -95,32 +108,17 @@ function start(ctx) {
       passwordWindow.focus();
       return reply(true, 'Password entry is already open.');
     }
-    const { BrowserWindow, ipcMain } = electron;
-    const win = passwordWindow = new BrowserWindow({
-      width: 420, height: 220, title: 'Local signup password', autoHideMenuBar: true,
-      webPreferences: {
-        preload: path.join(__dirname, 'password-preload.js'),
-        contextIsolation: true, sandbox: true, nodeIntegration: false,
-      },
-    });
-    const onPassword = (event, value) => {
-      if (event.sender !== win.webContents || typeof value !== 'string' || value.length < 8 || value.length > 128) return;
-      signupPassword = value;
-      win.close();
-    };
-    ipcMain.on('zsb-local-password-entry', onPassword);
-    win.once('closed', () => {
-      ipcMain.removeListener('zsb-local-password-entry', onPassword);
-      if (passwordWindow === win) passwordWindow = null;
-    });
-    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    win.webContents.on('will-navigate', event => event.preventDefault());
-    const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"></head><body style="font:16px sans-serif;background:#16161c;color:white;padding:20px"><p>Enter your new password. It stays in memory until the plugin stops.</p><form><input type="password" minlength="8" maxlength="128" required autofocus><button>Save in memory</button></form><script>document.querySelector('form').addEventListener('submit',e=>{e.preventDefault();window.passwordEntry.submit(document.querySelector('input').value);document.querySelector('input').value=''})</script></body></html>`;
-    void win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {
-      if (!win.isDestroyed()) win.close();
-      message = 'Could not open local password entry. Try again.';
-    });
-    return reply(true, 'Enter the password in the local window.');
+    try {
+      passwordWindow = openPasswordWindow(electron, {
+        onSave(value) {
+          if (stopped || current?.busy || finalizing) throw new SetupError('Wait for the current operation to finish.');
+          signupPassword = value;
+        },
+        onClose: win => { if (passwordWindow === win) passwordWindow = null; },
+        onError: () => { message = 'Could not open local password entry. Try again.'; },
+      });
+      return reply(true, 'Enter the password in the local window.');
+    } catch { return reply(false, 'Could not open local password entry. Try again.'); }
   }
 
   function sync(host) {
@@ -133,7 +131,7 @@ function start(ctx) {
       options.push({ value: id, label: label + exit + (down ? ' · unavailable' : '') });
     }
     ctx.settings.setOptions('route', [{ value: '', label: 'Choose a route' }, ...options]);
-    host.engine.emit('change');
+    safely(() => host.engine.emit('change'));
     return options.length;
   }
 
@@ -142,9 +140,10 @@ function start(ctx) {
     current = null;
     clearTimeout(job.timeout);
     clearTimeout(job.check);
-    job.bridge?.close();
-    job.browser?.close(adopted);
     message = text;
+    safely(() => job.browser?.close(adopted));
+    if (!adopted) safely(() => job.abort.abort());
+    safely(() => job.bridge?.close());
     // A panel listener must not turn a completed handoff into a failed import.
     try { job.host.engine.emit('change'); } catch {}
   }
@@ -158,9 +157,7 @@ function start(ctx) {
       signupPassword = null;
       signupEmail = null;
       signupNickname = null;
-      if (passwordWindow && !passwordWindow.isDestroyed()) passwordWindow.close();
-      if (emailWindow && !emailWindow.isDestroyed()) emailWindow.close();
-      if (nicknameWindow && !nicknameWindow.isDestroyed()) nicknameWindow.close();
+      closeLocalWindows();
       if (current) end(current, 'Hub integration changed. Setup stopped.');
       compatibility.block(issues.join(' '));
       return false;
@@ -188,6 +185,7 @@ function start(ctx) {
       end(job, 'Setup cancelled.');
       return reply(true, message);
     }
+    if (command !== 'verify' && command !== 'add') return reply(false, 'Unknown setup command.');
     if (job.busy) return reply(false, 'Wait for the current check to finish.');
     job.busy = true;
     try {
@@ -197,6 +195,7 @@ function start(ctx) {
       }
       const identity = await job.browser.identity();
       if (current !== job) return reply(false, 'This setup session ended.');
+      finalizing = job;
       const { id, name, started } = addPinned(job.host, job.routeId, identity, job.browser.partition);
       let added = started ? name + ' added, pinned and started.' : name + ' added and pinned. Start it when the route has a free slot and Hub has a main account.';
       // Account storage is committed. Preserve its session before optional writes.
@@ -204,7 +203,8 @@ function start(ctx) {
       // The account is already saved. History failure must not undo its session.
       const importedEmail = identity.email || job.filledNumbers?.address;
       if (importedEmail) {
-        try { history().remember(importedEmail); }
+        pendingEmails.add(importedEmail);
+        try { flushHistory(); }
         catch { added += ' Email history save failed. Open Set local email to retry before closing Hub.'; }
       }
       if (job.filledNumbers) {
@@ -233,6 +233,7 @@ function start(ctx) {
       return reply(false, error instanceof SetupError ? error.message : 'Could not verify the session. Check your signup window and route.');
     } finally {
       job.busy = false;
+      if (finalizing === job) finalizing = false;
     }
   }
 
@@ -244,17 +245,18 @@ function start(ctx) {
     },
     async pair(host) {
       if (!checkHost(host)) return reply(false, 'Hub integration check failed. Copy the compatibility report and request a review.');
-      if (stopped || current) return reply(false, 'Finish or cancel the current setup first.');
+      if (stopped || current || finalizing) return reply(false, 'Finish the current setup and account handoff first.');
       sync(host);
       const routeId = selected();
       if (!routes.has(routeId) || host.engine.routeDown(routeId)) {
         return reply(false, 'Choose an available proxy or WireGuard route.');
       }
-      const job = current = { host, routeId, busy: false, autoGrind: ctx.settings.get('autoGrind') === true };
+      const job = current = { host, routeId, busy: false, abort: new AbortController(), autoGrind: ctx.settings.get('autoGrind') === true };
+      job.timeout = setTimeout(() => end(job, 'Opening setup timed out. Restore the route and try again.'), 60000);
       message = 'Opening routed signup…';
       try {
         job.browser = await openRoutedSession({
-          electron, host, routeId, routePartition,
+          electron, host, routeId, routePartition, signal: job.abort.signal,
           ...Object.fromEntries(settingKeys.map(key => [key, ctx.settings.get(key)])),
           fingerprintCpu: ctx.settings.get('fingerprintCpu'),
           fingerprintExtras: ctx.settings.get('fingerprintExtras') === true,
@@ -262,24 +264,26 @@ function start(ctx) {
           fingerprintLanguage: ctx.settings.get('fingerprintLanguage'),
           fingerprintScreen: ctx.settings.get('fingerprintScreen'),
           onClose: () => end(job, 'Signup window closed.'),
-          onStatus: () => { if (current === job) host.engine.emit('change'); },
+          onStatus: () => { if (current === job) safely(() => host.engine.emit('change')); },
         });
         if (current !== job) {
-          job.browser.close();
+          safely(() => job.browser.close(false));
           return reply(false, 'This setup session ended.');
         }
         job.bridge = await openBridge((command, payload) => dispatch(job, command, payload));
         if (current !== job) {
-          job.bridge.close();
+          safely(() => job.bridge.close());
           return reply(false, 'This setup session ended.');
         }
+        clearTimeout(job.timeout);
         job.timeout = setTimeout(() => end(job, 'Pairing expired. Start a new setup session.'), SESSION_MS);
         watchRoute(job);
         message = 'Opening signup through the selected farming route…';
-        host.engine.emit('change');
+        safely(() => host.engine.emit('change'));
         return reply(true, message);
       } catch (error) {
-        end(job, error instanceof SetupError ? error.message : 'Could not open the routed connection. Check Proxy manager and retry.');
+        if (current !== job) return reply(false, 'This setup session ended.');
+        end(job, error instanceof SetupError || error instanceof WaitError ? error.message : 'Could not open the routed connection. Check Proxy manager and retry.');
         return reply(false, message);
       }
     },
@@ -311,6 +315,7 @@ function start(ctx) {
     }
     job.busy = true;
     try {
+      flushHistory();
       const alias = history().next(signupEmail, email);
       await job.browser.fillSignup({ name: nicknameValue(signupNickname, username), email: alias.address, password: signupPassword });
       if (current !== job) return reply(false, 'This setup session ended.');
@@ -378,16 +383,20 @@ function start(ctx) {
     return { blocks };
   });
 
+  function closeLocalWindows() {
+    for (const win of [passwordWindow, emailWindow, nicknameWindow]) {
+      safely(() => { if (win && !win.isDestroyed()) win.destroy(); });
+    }
+  }
   cleanup = () => {
     stopped = true;
     signupPassword = null;
     signupEmail = null;
     signupNickname = null;
-    if (passwordWindow && !passwordWindow.isDestroyed()) passwordWindow.close();
-    if (emailWindow && !emailWindow.isDestroyed()) emailWindow.close();
-    if (nicknameWindow && !nicknameWindow.isDestroyed()) nicknameWindow.close();
-    unbind();
+    closeLocalWindows();
+    safely(unbind);
     if (current) end(current, 'Setup disabled.');
+    if (emailHistory || pendingEmails.size) safely(flushHistory);
   };
 }
 

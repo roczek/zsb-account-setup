@@ -49,7 +49,7 @@ npm test
 npm run package
 ```
 
-The Node suite contains **61 tests**. It covers routing, form
+The Node suite contains **84 tests**. It covers routing, form
 validation, IPC sender checks, profile handling, persistence, and compatibility
 with synthetic data and mocks.
 
@@ -61,10 +61,11 @@ npm ci
 npm run test:electron
 ```
 
-This installs pinned Electron **45.5.0** for development and runs all three
+This installs pinned Electron **45.5.0** for development and runs all four
 integration scripts with temporary data, local fixtures, and cleanup.
-The profile suite covers 107 cases, each reloaded; the other two scripts
-exercise the email and nickname dialogs.
+The profile suite covers 107 cases, each reloaded; the other scripts
+exercise the email, nickname, and password dialogs, including password-renderer
+crash cleanup.
 
 These are component regression tests on a newer standalone runtime, not a
 change to the plugin's Hub compatibility policy. The reviewed host profiles
@@ -74,7 +75,7 @@ COMPATIBILITY.md. No live signup is performed.
 The GitHub workflow runs these integration suites on Windows. The Node suite
 also runs on Linux.
 
-Packaging creates `dist/zsb-account-setup-1.11.1.zip` from committed files in `HEAD`.
+Packaging creates `dist/zsb-account-setup-1.11.2.zip` from committed files in `HEAD`.
 
 See [CHANGELOG.md](CHANGELOG.md) for changes since the initial public snapshot.
 
