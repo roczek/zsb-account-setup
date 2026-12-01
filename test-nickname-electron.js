@@ -7,7 +7,11 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { openNicknameWindow } = require('./nickname-window');
-app.setPath('userData', fs.mkdtempSync(path.join(process.env.LOCALAPPDATA, 'Temp/opencode/zsb-nickname-check-')));
+const { waitForText } = require('./test-renderer-ready');
+const dataRoot = path.join(require('node:os').tmpdir(), 'opencode');
+fs.mkdirSync(dataRoot, { recursive: true });
+app.setPath('userData', process.env.ZSB_TEST_USER_DATA ||
+  fs.mkdtempSync(path.join(dataRoot, 'zsb-nickname-check-')));
 app.disableHardwareAcceleration();
 app.on('window-all-closed', () => {});
 const deadline = setTimeout(() => { console.error('Local nickname test timed out'); app.exit(1); }, 30000);
@@ -23,6 +27,7 @@ async function check(numbered) {
   win.hide();
   win.webContents.session.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (_, cb) => cb({ cancel: true }));
   await once(win.webContents, 'did-finish-load');
+  await waitForText(win, 'preview');
   const initial = await win.webContents.executeJavaScript(`({
     base: document.getElementById('nickname').value,
     numbered: document.getElementById('numbered').checked,
@@ -37,10 +42,9 @@ async function check(numbered) {
   assert.equal(prefs.sandbox, true);
   assert.equal(prefs.contextIsolation, true);
   assert.equal(prefs.nodeIntegration, false);
-  const rejected = new Promise(resolve => win.webContents.once('ipc-message', () => setImmediate(resolve)));
   await win.webContents.executeJavaScript(`document.getElementById('nickname').value = 'bad name';
     document.getElementById('form').dispatchEvent(new Event('submit', { cancelable: true }));`);
-  await rejected;
+  await waitForText(win, 'status');
   assert.equal(saved, undefined);
   assert.match(await win.webContents.executeJavaScript(`document.getElementById('status').textContent`), /without spaces/);
   const preview = await win.webContents.executeJavaScript(`(() => {

@@ -358,7 +358,7 @@ async function routedFixture(fingerprintSettings = {}) {
       page.location = { origin: parsed.origin, pathname: parsed.pathname };
       if (this.options.webPreferences.preload) {
         vm.runInNewContext(fs.readFileSync(this.options.webPreferences.preload, 'utf8'), {
-          process: { argv: this.options.webPreferences.additionalArguments }, Buffer,
+          process: { argv: this.options.webPreferences.additionalArguments }, atob, TextDecoder,
           require: name => {
             assert.equal(name, 'electron');
             return { contextBridge: {

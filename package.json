@@ -1,6 +1,6 @@
 {
   "name": "zsb-account-setup",
-  "version": "1.11.0",
+  "version": "1.11.1",
   "private": true,
   "description": "Routed account setup for ZSB Hub",
   "license": "MIT",
@@ -8,6 +8,10 @@
   "scripts": {
     "check": "node scripts/check.js",
     "test": "node --test test-regressions.js test-compatibility.js test-preload.js test-offline.js",
+    "test:electron": "node scripts/test-electron.js",
     "package": "node scripts/package.js"
+  },
+  "devDependencies": {
+    "electron": "45.5.0"
   }
 }

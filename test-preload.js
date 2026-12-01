@@ -28,18 +28,13 @@ function run(args, { unavailable = false, locked = false } = {}) {
       assert.equal(name, 'electron');
       return { contextBridge: bridge };
     },
-    Buffer: {
-      from(value, encoding) {
-        // Model the sandbox's lack of Node's newer encoding name.
-        if (encoding === 'base64url') throw TypeError('Unknown encoding: base64url');
-        return Buffer.from(value, encoding);
-      },
-    },
+    // Browser decoding must work without the legacy sandbox Buffer polyfill.
+    atob, TextDecoder,
   });
   return page;
 }
 
-test('profile decodes with sandbox-compatible Buffer and applies in main world', () => {
+test('profile decodes with browser APIs without Buffer and applies in main world', () => {
   const page = run(['--zsb-test-cpu=4', profileArg]);
   assert.equal(page.__zsbProfileStatus.code, 'OK');
   assert.equal(page.navigator.hardwareConcurrency, 4);
@@ -61,6 +56,15 @@ test('malformed or out-of-range profiles report failure without partial applicat
   ]) {
     const page = run(['--zsb-test-cpu=4', '--zsb-test-profile=' + argument]);
     assert.equal(page.__zsbProfileStatus.code, code);
+    assert.equal(page.navigator.hardwareConcurrency, undefined);
+    assert.equal(page.navigator.deviceMemory, undefined);
+  }
+});
+
+test('invalid base64 and UTF-8 are rejected before applying any profile values', () => {
+  for (const encoded of ['@@@@', '/w==']) {
+    const page = run(['--zsb-test-cpu=4', '--zsb-test-profile=' + encoded]);
+    assert.equal(page.__zsbProfileStatus.code, 'PROFILE_DECODE_FAILED');
     assert.equal(page.navigator.hardwareConcurrency, undefined);
     assert.equal(page.navigator.deviceMemory, undefined);
   }

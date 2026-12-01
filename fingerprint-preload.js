@@ -9,10 +9,10 @@ let profile = null;
 let code = 'OK';
 try {
   if (profileArg) {
-    // Sandboxed Electron provides a browser Buffer polyfill. It supports base64,
-    // but not necessarily Node's newer "base64url" encoding name.
+    // Use browser APIs: newer sandboxed Electron preloads do not provide Buffer.
     const encoded = profileArg.slice('--zsb-test-profile='.length).replace(/-/g, '+').replace(/_/g, '/');
-    const parsed = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
+    const bytes = Uint8Array.from(atob(encoded), character => character.charCodeAt(0));
+    const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
         Object.keys(parsed).length > 0 && Object.keys(parsed).every(key =>
           ['memory', 'language', 'screen', 'viewport', 'dpr', 'touch', 'depth', 'locale', 'timezone',

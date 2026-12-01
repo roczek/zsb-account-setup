@@ -1,6 +1,8 @@
-# Compatibility review
+# Historical compatibility review
 
-This is the locally modified, unsigned **Routed Account Setup 1.11.0**.
+These notes accompanied the locally modified, unsigned **Routed Account Setup 1.11.0**.
+For subsequent public changes and current test commands, see
+[CHANGELOG.md](CHANGELOG.md) and [README.md](README.md).
 It uses a read-only compatibility guard instead of a fixed Hub-version list.
 The plugin still depends on unsupported Hub internals; a passing check is not
 a guarantee of runtime compatibility. Historical changes are recorded below.

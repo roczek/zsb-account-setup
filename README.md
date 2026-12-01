@@ -32,7 +32,7 @@ compatibility history, data handling, and feature limitations are in
 
 ## Development
 
-Requires Node.js 22+ and Git. There are no npm dependencies to install.
+Requires Node.js 22+ and Git. The fast Node tests need no dependencies.
 
 ```sh
 npm run check
@@ -40,24 +40,34 @@ npm test
 npm run package
 ```
 
-The existing Node suite reports **60 passing tests**. It covers routing, form
+The Node suite contains **61 tests**. It covers routing, form
 validation, IPC sender checks, profile handling, persistence, and compatibility
 with synthetic data and mocks.
 
-Separate Electron tests are available for a Windows environment with an
-isolated Electron **41.1.1** executable:
+Run the existing renderer and local-dialog suites with a reproducible,
+separate development runtime:
 
-```text
-electron.exe test-electron.js
-electron.exe test-email-electron.js
-electron.exe test-nickname-electron.js
+```sh
+npm ci
+npm run test:electron
 ```
 
-Those scripts require `%LOCALAPPDATA%\Temp\opencode` to exist. They are not
-part of the Node CI suite. Historical Electron results are recorded in
-COMPATIBILITY.md; the publication checks do not claim new live signup validation.
+This installs pinned Electron **45.5.0** for development and runs all three
+integration scripts with temporary data, local fixtures, and cleanup.
+The profile suite covers 107 cases, each reloaded; the other two scripts
+exercise the email and nickname dialogs.
 
-Packaging creates `dist/zsb-account-setup-1.11.0.zip` from committed files in `HEAD`.
+These are component regression tests on a newer standalone runtime, not a
+change to the plugin's Hub compatibility policy. The reviewed host profiles
+still require Electron **41.1.1**. Historical host validation remains in
+COMPATIBILITY.md. No live signup is performed.
+
+The GitHub workflow runs these integration suites on Windows. The Node suite
+also runs on Linux.
+
+Packaging creates `dist/zsb-account-setup-1.11.1.zip` from committed files in `HEAD`.
+
+See [CHANGELOG.md](CHANGELOG.md) for changes since the initial public snapshot.
 
 ## Maintenance and attribution
 

@@ -1,6 +1,6 @@
 'use strict';
 
-// Run with a separate Electron 41.1.1 executable, never the installed Hub.
+// Run with a separate Electron executable, never the installed Hub.
 // All HTTP is restricted to this synthetic loopback server. No account data.
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
@@ -10,8 +10,10 @@ const assert = require('node:assert/strict');
 const { buildProfile } = require('./fingerprint-profile');
 const { applyRuntimeProfile, observation, mismatches } = require('./fingerprint-runtime');
 const manifest = require('./plugin.json');
-const dataRoot = path.join(process.env.LOCALAPPDATA, 'Temp', 'opencode');
-app.setPath('userData', fs.mkdtempSync(path.join(dataRoot, 'zsb-1.9.0-electron-')));
+const dataRoot = path.join(require('node:os').tmpdir(), 'opencode');
+fs.mkdirSync(dataRoot, { recursive: true });
+app.setPath('userData', process.env.ZSB_TEST_USER_DATA ||
+  fs.mkdtempSync(path.join(dataRoot, 'zsb-profile-electron-')));
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 app.on('window-all-closed', () => {});
@@ -177,7 +179,7 @@ async function check(origin, settings, { signals = false } = {}) {
 
 const deadline = setTimeout(() => { console.error('Offline Electron deadline exceeded'); app.exit(1); }, 180000);
 app.whenReady().then(async () => {
-  assert.equal(process.versions.electron, '41.1.1');
+  assert.equal(process.versions.electron, process.env.ZSB_TEST_ELECTRON_VERSION || '41.1.1');
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = 'http://127.0.0.1:' + server.address().port;
   await check(origin, {}, { signals: true });

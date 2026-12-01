@@ -19,4 +19,10 @@ jobs:
           node-version: '24'
       - run: npm run check
       - run: npm test
+      - name: Install Electron development runtime
+        if: runner.os == 'Windows'
+        run: npm ci
+      - name: Electron component and dialog integration
+        if: runner.os == 'Windows'
+        run: npm run test:electron
       - run: npm run package

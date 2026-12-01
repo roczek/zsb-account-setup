@@ -16,11 +16,16 @@ For compatibility failures, attach the plugin's compatibility report.
 4. Run `npm run check` and `npm test`.
 5. Explain what you changed and which checks you ran in your pull request.
 
-The Electron scripts require a separate Windows Electron 41.1.1 runtime.
-State separately whether you ran those integration checks.
+For renderer, form, or preload changes, run `npm ci` followed by
+`npm run test:electron`. The runner uses pinned standalone Electron 45.5.0,
+temporary data directories, and the existing synthetic fixtures.
+State separately whether you ran these integration checks.
+
+The development runtime is separate from the historical Hub compatibility
+profiles; passing component tests does not authorize a new host profile.
 
 Preserve the original author's attribution and license notices. Explain host
 contract changes when proposing new compatibility profiles.
 
-Useful contributions include a portable Electron test runner, clearer host
-API documentation, and reproducible reports of compatibility changes.
+Useful contributions include clearer host API documentation and reproducible
+reports of compatibility changes.

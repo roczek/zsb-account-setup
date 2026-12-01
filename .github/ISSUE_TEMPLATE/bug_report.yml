@@ -1,0 +1,30 @@
+name: Bug or compatibility report
+description: Report a reproducible setup, dialog, or compatibility problem.
+body:
+  - type: input
+    id: versions
+    attributes:
+      label: Environment
+      description: Plugin, Hub, Electron, and operating-system versions.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the relevant settings and whether the problem survives restarting Hub.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: Include the error or compatibility report. Use example addresses instead of account details.
+    validations:
+      required: true
