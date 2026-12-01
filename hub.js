@@ -1,6 +1,7 @@
 'use strict';
 
 const { randomBytes, randomUUID } = require('node:crypto');
+const { waitFor, WaitError, safely } = require('./async-guard');
 
 class SetupError extends Error {}
 
@@ -8,15 +9,17 @@ class SetupError extends Error {}
 // hands this plugin the live host for one action. Other actions use stock dispatch.
 function bindHost(PluginHost, owner, actions) {
   const original = PluginHost.prototype.runAction;
+  let active = true;
   function runAction(id, name, arg) {
     const plugin = this.plugins.get(id);
-    if (id !== 'zsb-account-setup' || !Object.hasOwn(actions, name) || plugin?.mod !== owner || plugin.state !== 'running') {
+    if (!active || id !== 'zsb-account-setup' || !Object.hasOwn(actions, name) || plugin?.mod !== owner || plugin.state !== 'running') {
       return original.call(this, id, name, arg);
     }
     return actions[name](this);
   }
   PluginHost.prototype.runAction = runAction;
   return () => {
+    active = false;
     if (PluginHost.prototype.runAction === runAction) PluginHost.prototype.runAction = original;
   };
 }
@@ -30,7 +33,11 @@ function addPinned(host, routeId, identity, partition) {
     throw new SetupError('This account is already in Hub. Choose a new account or cancel setup.');
   }
   let id;
-  do { id = randomBytes(2).toString('hex'); } while (store.get(id));
+  for (let attempt = 0; attempt < 128; attempt++) {
+    const candidate = randomBytes(2).toString('hex');
+    if (!store.get(candidate)) { id = candidate; break; }
+  }
+  if (!id) throw new SetupError('Could not allocate an account ID. Retry the import.');
   const account = {
     id, userId: identity.userId, name: identity.name || 'Account ' + (store.accounts.length + 1),
     token: identity.token, partition, route: routeId, routePin: routeId,
@@ -40,7 +47,8 @@ function addPinned(host, routeId, identity, partition) {
   try {
     store.saveAccounts();
   } catch {
-    store.accounts.pop();
+    const index = store.accounts.indexOf(account);
+    if (index >= 0) store.accounts.splice(index, 1);
     throw new SetupError('Hub could not save the account. Retry Add to Hub.');
   }
   // A persisted account remains usable when farming needs a free slot or a main account.
@@ -62,13 +70,20 @@ async function enrollAutoGrind(host, ctx, id) {
   const ticket = randomUUID();
   ctx.shared.set('auto-grind-enrollment', { id, ticket, at: Date.now() });
   try {
-    const result = await host.runAction('auto-grind', 'enroll-from-setup', ticket);
-    if (result?.ok) return ' ' + result.message;
+    const result = await waitFor(() => host.runAction('auto-grind', 'enroll-from-setup', ticket), {
+      timeout: 15000, message: 'Auto Grind did not confirm enrollment in time. Check its panel before trying again.',
+    });
+    if (result?.ok) return ' ' + (typeof result.message === 'string' ? result.message : 'Auto Grind enrollment accepted.');
     return ' Auto Grind could not start this plan. ' + (result?.error || 'Check Farming → Auto Grind.');
-  } catch {
+  } catch (error) {
+    if (error instanceof WaitError) return ' ' + error.message;
     return ' Auto Grind could not save the plan. Select this account in Farming → Auto Grind.';
   } finally {
-    ctx.shared.set('auto-grind-enrollment', null);
+    safely(() => {
+      if (ctx.shared.get('zsb-account-setup/auto-grind-enrollment')?.ticket === ticket) {
+        ctx.shared.set('auto-grind-enrollment', null);
+      }
+    });
   }
 }
 

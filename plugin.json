@@ -1,7 +1,7 @@
 {
   "id": "zsb-account-setup",
   "name": "Routed Account Setup",
-  "version": "1.11.1",
+  "version": "1.11.2",
   "description": "Sign up and verify through the selected Hub proxy or WireGuard route, then import the account on that route.",
   "minCore": "1.2.8",
   "main": "index.js",

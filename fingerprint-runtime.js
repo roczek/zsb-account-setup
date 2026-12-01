@@ -1,8 +1,9 @@
 'use strict';
 
+const { waitFor, safely } = require('./async-guard');
 // Target-scoped emulation. No global Chromium switches, network interception,
 // user-agent replacement or changes to other Hub windows.
-async function applyRuntimeProfile(win, profile, onLost = () => {}) {
+async function applyRuntimeProfile(win, profile, onLost = () => {}, { signal } = {}) {
   const p = profile || {};
   const commands = [];
   if (p.locale) commands.push(['Emulation.setLocaleOverride', { locale: p.locale }]);
@@ -25,9 +26,9 @@ async function applyRuntimeProfile(win, profile, onLost = () => {}) {
     throw Error('PROFILE_EMULATION_UNAVAILABLE');
   }
   let owned = false, lost = false;
-  function detached() { lost = true; onLost(); }
+  function detached() { lost = true; safely(onLost); }
   function dispose() {
-    debug.removeListener('detach', detached);
+    safely(() => debug.removeListener('detach', detached));
     try { if (owned && debug.isAttached()) debug.detach(); } catch {}
     owned = false;
   }
@@ -37,14 +38,15 @@ async function applyRuntimeProfile(win, profile, onLost = () => {}) {
   try {
     // Electron 41 needs an initialized renderer/widget for device metrics.
     // Initialize on a local blank document before any routed site is loaded.
-    await win.loadURL('about:blank');
+    await waitFor(() => win.loadURL('about:blank'), { signal });
+    if (win.isDestroyed?.()) throw Error('PROFILE_WINDOW_CLOSED');
     debug.attach('1.3');
     owned = true;
     debug.on('detach', detached);
     if (p.viewport) win.setContentSize(p.viewport[0], p.viewport[1]);
     for (const [method, params] of commands) {
       check();
-      await debug.sendCommand(method, params);
+      await waitFor(() => debug.sendCommand(method, params), { signal });
     }
     check();
     return { check, dispose };

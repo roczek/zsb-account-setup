@@ -35,10 +35,12 @@ function createEmailHistory(data) {
     const history = raw.emailHistory;
     if (history !== undefined) {
       if (!history || history.version !== 1 || !Array.isArray(history.used)) throw Error('Invalid email history');
+      const validated = [];
       for (const value of history.used) {
         const address = normalizeEmail(value);
-        used.set(address.toLowerCase(), address);
+        validated.push([address.toLowerCase(), address]);
       }
+      for (const [key, address] of validated) used.set(key, address);
     }
     return raw;
   }

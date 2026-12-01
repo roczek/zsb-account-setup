@@ -1,6 +1,6 @@
 {
   "name": "zsb-account-setup",
-  "version": "1.11.1",
+  "version": "1.11.2",
   "private": true,
   "description": "Routed account setup for ZSB Hub",
   "license": "MIT",
