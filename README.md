@@ -17,6 +17,10 @@ ZSB Hub proxy or WireGuard route, then imports the account on that route.
 
 ## Install and use
 
+ZSB Hub is currently in **closed beta**. These plugins are intended for existing
+beta participants; arrange Hub access with the beta organizer.
+[Testing and contributing without Hub access](https://github.com/roczek/roczek/blob/main/BETA-TESTING.md).
+
 Install ZSB Hub first using the [Hub download repository](https://github.com/GothGirlZSB/zsb-hub-releases)
 and its [latest release](https://github.com/GothGirlZSB/zsb-hub-releases/releases/latest).
 The Hub README includes Windows installation instructions; release notes list
