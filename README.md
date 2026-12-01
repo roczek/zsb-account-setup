@@ -17,6 +17,11 @@ ZSB Hub proxy or WireGuard route, then imports the account on that route.
 
 ## Install and use
 
+Install ZSB Hub first using the [Hub download repository](https://github.com/GothGirlZSB/zsb-hub-releases)
+and its [latest release](https://github.com/GothGirlZSB/zsb-hub-releases/releases/latest).
+The Hub README includes Windows installation instructions; release notes list
+the available platform downloads. The plugin's compatibility guard still applies.
+
 1. Download the named plugin ZIP from [Releases](https://github.com/roczek/zsb-account-setup/releases).
 2. Finish or cancel an existing setup session.
 3. In Hub, choose **Plugins → Custom plugins → Import .zip**.
