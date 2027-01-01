@@ -12,6 +12,6 @@
     "package": "node scripts/package.js"
   },
   "devDependencies": {
-    "electron": "45.5.0"
+    "electron": "45.8.2"
   }
 }
